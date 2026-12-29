@@ -155,11 +155,12 @@ impl ApiError {
             .map(|b| b.error.code)
     }
 
-    /// Out of stock, or the type is not offered in the location.
+    /// Out of stock, the type is not offered in the location, or a project quota
+    /// (e.g. shared cores) is full; a dedicated type may still fit.
     fn is_unavailable(&self) -> bool {
         matches!(
             self.code().as_deref(),
-            Some("resource_unavailable" | "placement_error")
+            Some("resource_unavailable" | "placement_error" | "resource_limit_exceeded")
         )
     }
 }
@@ -325,6 +326,16 @@ mod tests {
             r#"{"error": {"code": "resource_unavailable", "message": "error during placement", "details": {}}}"#,
         );
         assert_eq!(e.code().as_deref(), Some("resource_unavailable"));
+        assert!(e.is_unavailable());
+    }
+
+    /// The body Hetzner returned on 2026-12-17 with five cx53 (80 shared vCPU) running.
+    #[test]
+    fn quota_exceeded_is_unavailable() {
+        let e = api_error(
+            403,
+            r#"{"error": {"code": "resource_limit_exceeded", "message": "shared core limit exceeded", "details": {"limits": [{"name": "server_shared_cores_limit"}]}}}"#,
+        );
         assert!(e.is_unavailable());
     }
 
