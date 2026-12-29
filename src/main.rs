@@ -235,14 +235,15 @@ async fn run_loop_iteration(
     let perm_capacity = permanent_runner_capacity(&runners, &managed_runner_names);
 
     // 6. Scale up
-    let scale_up_count = manager.compute_scale_up(waiting_linux, perm_capacity, config.max_nodes);
+    let needed = manager.compute_scale_up(waiting_linux, perm_capacity, config.max_nodes);
+    let scale_up_count = needed.min(manager.scale_up_budget(config, now));
 
     metrics
         .desired_nodes
-        .set((manager.nodes.len() + scale_up_count) as f64);
+        .set((manager.nodes.len() + needed) as f64);
 
     if scale_up_count > 0 {
-        info!(count = scale_up_count, "scaling up");
+        info!(count = scale_up_count, needed, "scaling up");
         manager
             .scale_up(scale_up_count, config, hetzner, metrics, now)
             .await;
@@ -308,6 +309,8 @@ mod tests {
             idle_timeout_mins: 5,
             billing_window_mins: 5,
             provisioning_timeout_secs: 600,
+            scale_up_batch_size: 2,
+            scale_up_batch_interval_secs: 15,
             hetzner_server_types: vec!["ccx33".into()],
             hetzner_locations: vec!["nbg1".into()],
             placement_cooldown_secs: 300,
@@ -389,6 +392,44 @@ mod tests {
         let create_calls = mock_hetzner.create_calls.lock().unwrap();
         assert_eq!(create_calls.len(), 2);
         assert_eq!(manager.nodes.len(), 2);
+    }
+
+    /// Later loop passes must not top up a batch before its interval is over.
+    #[tokio::test]
+    async fn scale_up_is_staggered() {
+        let config = make_config();
+        let metrics = Metrics::new();
+        let mock_gitea = MockGiteaClient::new();
+        let mock_hetzner = MockHetznerClient::new();
+        let mock_kube = MockKubeClient::new();
+        mock_gitea
+            .jobs
+            .lock()
+            .unwrap()
+            .extend((1..=5).map(make_waiting_linux_job));
+
+        let mut manager = NodeManager::new("v1.32.0+k3s1".into(), "10.0.0.1".into());
+
+        for _ in 0..3 {
+            run_loop_iteration(
+                &mut manager,
+                &mock_gitea,
+                &mock_hetzner,
+                &mock_kube,
+                &metrics,
+                &config,
+            )
+            .await
+            .unwrap();
+        }
+
+        assert_eq!(mock_hetzner.create_calls.lock().unwrap().len(), 2);
+        assert_eq!(metrics.desired_nodes.get(), 5.0);
+
+        let now = Utc::now();
+        assert_eq!(manager.scale_up_budget(&config, now), 0);
+        let later = now + ChronoDuration::seconds(15);
+        assert_eq!(manager.scale_up_budget(&config, later), 2);
     }
 
     #[tokio::test]

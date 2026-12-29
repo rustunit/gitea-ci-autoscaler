@@ -34,6 +34,8 @@ All configuration is via environment variables.
 | `IDLE_TIMEOUT_MINS` | `5` | How long a node must be idle before teardown |
 | `BILLING_WINDOW_MINS` | `5` | Only tear down nodes in the last N minutes of their billing hour |
 | `PROVISIONING_TIMEOUT_SECS` | `600` | Max time to wait for a node to become ready |
+| `SCALE_UP_BATCH_SIZE` | `2` | Max servers created per batch interval, so nodes don't all join the cluster at once |
+| `SCALE_UP_BATCH_INTERVAL_SECS` | `15` | Length of the batch interval |
 | `HETZNER_SERVER_TYPE` | `ccx33` | Hetzner instance type, or a comma-separated list in order of preference (e.g. `cx53,ccx33`) |
 | `HETZNER_LOCATION` | `nbg1` | Hetzner location, or a comma-separated list in order of preference (e.g. `fsn1,nbg1`) |
 | `PLACEMENT_COOLDOWN_SECS` | `300` | How long a server type/location without capacity is skipped before it is tried again |

@@ -18,6 +18,10 @@ pub struct Config {
     pub idle_timeout_mins: u64,
     pub billing_window_mins: u64,
     pub provisioning_timeout_secs: u64,
+    /// At most this many servers are created per `scale_up_batch_interval_secs`:
+    /// nodes joining all at once spike the k3s master's memory.
+    pub scale_up_batch_size: usize,
+    pub scale_up_batch_interval_secs: u64,
     /// Server types in order of preference; later ones are fallbacks.
     pub hetzner_server_types: Vec<String>,
     /// Locations in order of preference, tried for each server type in turn.
@@ -46,6 +50,8 @@ impl Config {
             idle_timeout_mins: parse_env_or("IDLE_TIMEOUT_MINS", 5)?,
             billing_window_mins: parse_env_or("BILLING_WINDOW_MINS", 5)?,
             provisioning_timeout_secs: parse_env_or("PROVISIONING_TIMEOUT_SECS", 600)?,
+            scale_up_batch_size: positive_env_or("SCALE_UP_BATCH_SIZE", 2)?,
+            scale_up_batch_interval_secs: parse_env_or("SCALE_UP_BATCH_INTERVAL_SECS", 15)?,
             hetzner_server_types: list_env_or("HETZNER_SERVER_TYPE", "ccx33")?,
             hetzner_locations: list_env_or("HETZNER_LOCATION", "nbg1")?,
             placement_cooldown_secs: parse_env_or("PLACEMENT_COOLDOWN_SECS", 300)?,
@@ -108,6 +114,14 @@ fn parse_env_or<T: std::str::FromStr>(key: &str, default: T) -> Result<T, Config
     }
 }
 
+/// Like `parse_env_or`, but rejects 0.
+fn positive_env_or(key: &str, default: usize) -> Result<usize, ConfigError> {
+    match parse_env_or(key, default)? {
+        0 => Err(ConfigError::InvalidValue(key.to_string(), "0".to_string())),
+        n => Ok(n),
+    }
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
@@ -124,6 +138,8 @@ mod tests {
             "IDLE_TIMEOUT_MINS",
             "BILLING_WINDOW_MINS",
             "PROVISIONING_TIMEOUT_SECS",
+            "SCALE_UP_BATCH_SIZE",
+            "SCALE_UP_BATCH_INTERVAL_SECS",
             "HETZNER_SERVER_TYPE",
             "HETZNER_LOCATION",
             "PLACEMENT_COOLDOWN_SECS",
@@ -162,6 +178,8 @@ mod tests {
         assert_eq!(config.idle_timeout_mins, 5);
         assert_eq!(config.billing_window_mins, 5);
         assert_eq!(config.provisioning_timeout_secs, 600);
+        assert_eq!(config.scale_up_batch_size, 2);
+        assert_eq!(config.scale_up_batch_interval_secs, 15);
         assert_eq!(config.hetzner_server_types, ["ccx33"]);
         assert_eq!(config.hetzner_locations, ["nbg1"]);
         assert_eq!(config.placement_cooldown_secs, 300);
@@ -242,6 +260,20 @@ mod tests {
 
         let err = Config::from_env().unwrap_err();
         assert!(err.to_string().contains("HETZNER_SERVER_TYPE"));
+    }
+
+    /// A batch of 0 would silently stop all scale-up.
+    #[test]
+    fn config_rejects_zero_batch_size() {
+        let _lock = ENV_LOCK.lock().unwrap();
+        clear_env();
+        set_required_env();
+        unsafe {
+            env::set_var("SCALE_UP_BATCH_SIZE", "0");
+        }
+
+        let err = Config::from_env().unwrap_err();
+        assert!(err.to_string().contains("SCALE_UP_BATCH_SIZE"));
     }
 
     #[test]

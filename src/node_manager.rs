@@ -71,6 +71,8 @@ pub struct NodeManager {
     pending_placements: HashMap<i64, Placement>,
     /// K8s nodes seen NotReady without a Hetzner server, and since when.
     orphaned_since: HashMap<String, DateTime<Utc>>,
+    /// When servers were created within the current batch interval.
+    recent_creates: Vec<DateTime<Utc>>,
 }
 
 impl NodeManager {
@@ -82,6 +84,7 @@ impl NodeManager {
             unavailable_until: HashMap::new(),
             pending_placements: HashMap::new(),
             orphaned_since: HashMap::new(),
+            recent_creates: Vec::new(),
         }
     }
 
@@ -111,6 +114,15 @@ impl NodeManager {
 
         let max_new = max_nodes.saturating_sub(current_managed);
         needed.min(max_new)
+    }
+
+    /// How many servers may be created now without exceeding the batch limit.
+    pub fn scale_up_budget(&mut self, config: &Config, now: DateTime<Utc>) -> usize {
+        let interval = Duration::seconds(config.scale_up_batch_interval_secs as i64);
+        self.recent_creates.retain(|t| now - *t < interval);
+        config
+            .scale_up_batch_size
+            .saturating_sub(self.recent_creates.len())
     }
 
     /// Scale up by creating Hetzner servers.
@@ -169,6 +181,7 @@ impl NodeManager {
                         .nodes_created_by_placement_total
                         .with_label_values(&[&placement.server_type, &placement.location])
                         .inc();
+                    self.recent_creates.push(now);
                     self.pending_placements.insert(server.id, placement);
                     self.nodes.push(ManagedNode {
                         hetzner_server_id: server.id,
@@ -879,6 +892,8 @@ mod tests {
             idle_timeout_mins: 5,
             billing_window_mins: 5,
             provisioning_timeout_secs: 600,
+            scale_up_batch_size: 2,
+            scale_up_batch_interval_secs: 15,
             hetzner_server_types: vec!["cx53".into(), "ccx33".into()],
             hetzner_locations: vec!["fsn1".into()],
             placement_cooldown_secs: 300,
